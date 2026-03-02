@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Minecraft HTML5 - Ultimate Infinite World</title>
+    <style>
+        body { margin: 0; overflow: hidden; background: #87CEEB; font-family: sans-serif; touch-action: none; }
+        #crosshair {
+            position: absolute; top: 50%; left: 50%;
+            width: 15px; height: 15px; border: 2px solid white;
+            transform: translate(-50%, -50%); pointer-events: none; z-index: 10;
+        }
+        #ui {
+            position: absolute; top: 10px; left: 10px;
+            background: rgba(0,0,0,0.6); color: white; padding: 8px;
+            border-radius: 5px; font-size: 11px; pointer-events: none; z-index: 20;
+        }
+        #hotbar {
+            position: absolute; bottom: 10px; left: 50%; transform: translateX(-50%);
+            display: flex; background: rgba(0,0,0,0.8); padding: 5px; border: 2px solid #444; z-index: 20;
+        }
+        .slot {
+            width: 40px; height: 40px; border: 2px solid #666; margin: 0 2px;
+            display: flex; align-items: center; justify-content: center; color: white; font-size: 10px;
+        }
+        .slot.active { border-color: #fff; background: rgba(255,255,255,0.3); }
+
+        /* Mobile Controls */
+        #controls-wrapper {
+            position: absolute; bottom: 30px; left: 30px; width: 120px; height: 120px;
+            background: rgba(255,255,255,0.1); border-radius: 50%; z-index: 30; touch-action: none;
+        }
+        #joystick {
+            position: absolute; top: 50%; left: 50%; width: 50px; height: 50px;
+            background: rgba(255,255,255,0.4); border-radius: 50%; transform: translate(-50%, -50%);
+        }
+        #jump-btn {
+            position: absolute; bottom: 40px; right: 30px; width: 75px; height: 75px;
+            background: rgba(0,0,0,0.5); border: 2px solid white; border-radius: 50%;
+            display: flex; align-items: center; justify-content: center; color: white; 
+            font-weight: bold; z-index: 30; user-select: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <b>PC</b>: WASD เดิน, คลิกซ้ายขุด, คลิกขวาวาง<br>
+        <b>Mobile</b>: จอยสติ๊กเดิน, แตะค้างขุด, แตะสั้นวาง
+    </div>
+    <div id="crosshair"></div>
+    
+    <div id="controls-wrapper"><div id="joystick"></div></div>
+    <div id="jump-btn">JUMP</div>
+
+    <div id="hotbar">
+        <div class="slot active" id="s0" style="background: #55aa55;">หญ้า</div>
+        <div class="slot" id="s1" style="background: #888888;">หิน</div>
+        <div class="slot" id="s2" style="background: #8b4513;">ดิน</div>
+        <div class="slot" id="s3" style="background: #2e7d32;">ใบไม้</div>
+    </div>
+
+    <script type="importmap">
+        { "imports": { 
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js", 
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+            "simplex-noise": "https://cdn.skypack.dev/simplex-noise@2.4.0"
+        } }
+    </script>
+
+    <script type="module">
+        import * as THREE from 'three';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+        import SimplexNoise from 'simplex-noise';
+
+        // --- Core Setup ---
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x87CEEB);
+        scene.fog = new THREE.Fog(0x87CEEB, 25, 60);
+
+        const camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+        const renderer = new THREE.WebGLRenderer({ antialias: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+        document.body.appendChild(renderer.domElement);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+        const sun = new THREE.DirectionalLight(0xffffff, 0.6);
+        sun.position.set(10, 50, 10);
+        scene.add(sun);
+
+        const controls = new PointerLockControls(camera, document.body);
+        document.body.addEventListener('click', () => { if(window.innerWidth > 768) controls.lock(); });
+
+        const blocks = [];
+        const geo = new THREE.BoxGeometry(1, 1, 1);
+        const simplex = new SimplexNoise();
+        const chunks = new Set();
+        const chunkSize = 8;
+        const renderDist = 2;
+
+        const loader = new THREE.TextureLoader();
+        const grassTex = loader.load('https://threejs.org/examples/textures/terrain/grasslight-big.jpg');
+
+        // --- Block System ---
+        function addBlock(x, y, z, color, isGrass = false) {
+            const material = isGrass 
+                ? new THREE.MeshLambertMaterial({ map: grassTex }) 
+                : new THREE.MeshLambertMaterial({ color });
+            const mesh = new THREE.Mesh(geo, material);
+            mesh.position.set(Math.round(x), Math.round(y), Math.round(z));
+            scene.add(mesh);
+            blocks.push(mesh);
+            return mesh;
+        }
+
+        function createTree(x, y, z) {
+            const h = 4 + Math.floor(Math.random() * 2);
+            for(let i = 1; i <= h; i++) addBlock(x, y + i, z, 0x5d4037); 
+            for(let ox = -1; ox <= 1; ox++) {
+                for(let oz = -1; oz <= 1; oz++) {
+                    for(let oy = 0; oy <= 2; oy++) {
+                        if(oy === 2 && (ox !== 0 || oz !== 0)) continue;
+                        addBlock(x + ox, y + h + oy, z + oz, 0x2e7d32);
+                    }
+                }
+            }
+        }
+
+        function generateWorld() {
+            const pX = Math.floor(camera.position.x / chunkSize);
+            const pZ = Math.floor(camera.position.z / chunkSize);
+            for(let x = pX - renderDist; x <= pX + renderDist; x++) {
+                for(let z = pZ - renderDist; z <= pZ + renderDist; z++) {
+                    const key = `${x},${z}`;
+                    if(!chunks.has(key)) {
+                        for(let bx = 0; bx < chunkSize; bx++) {
+                            for(let bz = 0; bz < chunkSize; bz++) {
+                                const wx = x * chunkSize + bx;
+                                const wz = z * chunkSize + bz;
+                                const sy = Math.floor(simplex.noise2D(wx * 0.1, wz * 0.1) * 3);
+                                
+                                addBlock(wx, sy, wz, 0x55aa55, true); // หญ้า
+                                addBlock(wx, sy - 1, wz, 0x8b4513); // ดิน
+                                for(let d = 2; d <= 5; d++) addBlock(wx, sy - d, wz, 0x888888); // หินหลายชั้น
+                                
+                                if(Math.random() < 0.02 && Math.abs(wx) > 4) createTree(wx, sy, wz);
+                            }
+                        }
+                        chunks.add(key);
+                    }
+                }
+            }
+        }
+
+        // --- Dig & Place System ---
+        let currentItem = 0x55aa55;
+        const raycaster = new THREE.Raycaster();
+        const mouseCenter = new THREE.Vector2(0, 0);
+
+        function performAction(isDigging) {
+            raycaster.setFromCamera(mouseCenter, camera);
+            const intersects = raycaster.intersectObjects(blocks);
+            if (intersects.length > 0) {
+                const hit = intersects[0];
+                if (isDigging) {
+                    scene.remove(hit.object);
+                    blocks.splice(blocks.indexOf(hit.object), 1);
+                } else {
+                    const pos = hit.object.position.clone().add(hit.face.normal);
+                    addBlock(pos.x, pos.y, pos.z, currentItem, currentItem === 0x55aa55);
+                }
+            }
+        }
+
+        // --- Controls (PC & Mobile) ---
+        let moveForward = 0, moveRight = 0;
+        let velY = 0;
+        let canJump = false;
+        let isJumpingPressed = false;
+        let keys = {};
+
+        // PC Events
+        window.addEventListener('mousedown', (e) => {
+            if (!controls.isLocked && window.innerWidth > 768) return;
+            if (e.button === 0) performAction(true);
+            if (e.button === 2) performAction(false);
+        });
+        window.oncontextmenu = (e) => e.preventDefault();
+        document.addEventListener('keydown', (e) => {
+            keys[e.code] = true;
+            if(e.code === 'Digit1') setSlot(0, 0x55aa55);
+            if(e.code === 'Digit2') setSlot(1, 0x888888);
+            if(e.code === 'Digit3') setSlot(2, 0x8b4513);
+            if(e.code === 'Digit4') setSlot(3, 0x2e7d32);
+        });
+        document.addEventListener('keyup', (e) => keys[e.code] = false);
+
+        function setSlot(i, color) {
+            currentItem = color;
+            document.querySelectorAll('.slot').forEach((s, idx) => s.className = idx === i ? 'slot active' : 'slot');
+        }
+
+        // Mobile Events
+        const joystick = document.getElementById('joystick');
+        const joystickWrapper = document.getElementById('controls-wrapper');
+        joystickWrapper.addEventListener('touchmove', (e) => {
+            const rect = joystickWrapper.getBoundingClientRect();
+            const touch = e.touches[0];
+            const dx = touch.clientX - (rect.left + 60);
+            const dy = touch.clientY - (rect.top + 60);
+            const dist = Math.min(Math.sqrt(dx*dx + dy*dy), 50);
+            const angle = Math.atan2(dy, dx);
+            joystick.style.transform = `translate(calc(-50% + ${Math.cos(angle)*dist}px), calc(-50% + ${Math.sin(angle)*dist}px))`;
+            moveRight = Math.cos(angle) * (dist/50);
+            moveForward = -Math.sin(angle) * (dist/50);
+        });
+        joystickWrapper.addEventListener('touchend', () => {
+            joystick.style.transform = `translate(-50%, -50%)`;
+            moveForward = 0; moveRight = 0;
+        });
+
+        document.getElementById('jump-btn').addEventListener('touchstart', (e) => { e.preventDefault(); isJumpingPressed = true; });
+        document.getElementById('jump-btn').addEventListener('touchend', () => { isJumpingPressed = false; });
+
+        let lastTouchX, lastTouchY, touchStartTime = 0;
+        document.addEventListener('touchstart', (e) => {
+            if(e.target.closest('#controls-wrapper, #hotbar, #jump-btn')) return;
+            touchStartTime = Date.now();
+        });
+        document.addEventListener('touchmove', (e) => {
+            if(e.target.closest('#controls-wrapper, #hotbar, #jump-btn')) return;
+            const touch = e.touches[0];
+            if(lastTouchX !== undefined) {
+                camera.rotation.y -= (touch.clientX - lastTouchX) * 0.005;
+                camera.rotation.x -= (touch.clientY - lastTouchY) * 0.005;
+                camera.rotation.x = Math.max(-Math.PI/2, Math.min(Math.PI/2, camera.rotation.x));
+            }
+            lastTouchX = touch.clientX; lastTouchY = touch.clientY;
+        });
+        document.addEventListener('touchend', (e) => {
+            if(touchStartTime !== 0 && !lastTouchX) {
+                const duration = Date.now() - touchStartTime;
+                if(duration > 400) performAction(true); else performAction(false);
+            }
+            lastTouchX = undefined; lastTouchY = undefined; touchStartTime = 0;
+        });
+
+        // --- Physics & Game Loop ---
+        const playerBox = new THREE.Box3();
+        const blockBox = new THREE.Box3();
+
+        function checkCollision(pos) {
+            playerBox.setFromCenterAndSize(pos, new THREE.Vector3(0.6, 1.8, 0.6));
+            for(let i = 0; i < blocks.length; i++) {
+                blockBox.setFromObject(blocks[i]);
+                if(playerBox.intersectsBox(blockBox)) return true;
+            }
+            return false;
+        }
+
+        camera.position.set(0, 10, 5);
+        let lastTime = performance.now();
+
+        function update() {
+            requestAnimationFrame(update);
+            const dt = Math.min((performance.now() - lastTime) / 1000, 0.1);
+            lastTime = performance.now();
+
+            generateWorld();
+            velY -= 25 * dt;
+
+            const forward = new THREE.Vector3(0,0,-1).applyQuaternion(camera.quaternion); forward.y = 0; forward.normalize();
+            const right = new THREE.Vector3(1,0,0).applyQuaternion(camera.quaternion); right.y = 0; right.normalize();
+
+            let mX = (keys['KeyD'] ? 1 : 0) - (keys['KeyA'] ? 1 : 0) + moveRight;
+            let mZ = (keys['KeyW'] ? 1 : 0) - (keys['KeyS'] ? 1 : 0) + moveForward;
+            let wishDir = new THREE.Vector3().addScaledVector(forward, mZ).addScaledVector(right, mX);
+            if(wishDir.length() > 1) wishDir.normalize();
+
+            let nextPos = camera.position.clone();
+            nextPos.x += wishDir.x * 6 * dt;
+            if(!checkCollision(nextPos)) camera.position.x = nextPos.x;
+            nextPos = camera.position.clone();
+            nextPos.z += wishDir.z * 6 * dt;
+            if(!checkCollision(nextPos)) camera.position.z = nextPos.z;
+
+            camera.position.y += velY * dt;
+            if(checkCollision(camera.position)) {
+                camera.position.y -= velY * dt;
+                if(velY < 0) canJump = true;
+                velY = 0;
+            } else {
+                canJump = false;
+            }
+
+            if((keys['Space'] || isJumpingPressed) && canJump) {
+                velY = 9;
+                canJump = false;
+            }
+
+            if(camera.position.y < -20) camera.position.set(0, 15, 0);
+            renderer.render(scene, camera);
+        }
+        update();
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        });
+    </script>
+</body>
+</html>
